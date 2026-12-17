@@ -10,20 +10,24 @@ sudo apt-get install -y libgcc-s1:i386 || exit 1
 
 fetch_chromium || exit 1
 sync_chromium || exit 1
-./build/install-build-deps.sh --no-prompt || exit 1
+./build/install-build-deps.sh --no-prompt --android --no-chromeos-fonts --no-arm --no-nacl --no-syms --no-backwards-compatible || exit 1
+sudo apt-get clean || true
+sudo rm -rf /var/lib/apt/lists/* || true
 
 source "$SCRIPT_DIR/patch.sh" || exit 1
 cp "$SCRIPT_DIR/args.gn" out/Default/args.gn
 
 if [ "${USE_CCACHE:-1}" = "1" ]; then
     export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
-    mkdir -p "$CCACHE_DIR" "$HOME/.config/ccache"
-    cat > "$HOME/.config/ccache/ccache.conf" <<EOF
-max_size = 5.0G
+    mkdir -p "$CCACHE_DIR"
+    export CCACHE_CONFIGPATH="$CCACHE_DIR/ccache.conf"
+    cat > "$CCACHE_CONFIGPATH" <<EOF
+max_size = 6.0G
 compression = true
 compression_level = 6
 hash_dir = false
 base_dir = $PWD
+compiler_check = string:chromium-$VERSION
 sloppiness = time_macros,include_file_mtime,include_file_ctime,pch_defines
 EOF
     echo 'cc_wrapper = "ccache"' >> out/Default/args.gn
@@ -32,15 +36,17 @@ fi
 
 gn gen out/Default || exit 1
 mkdir -p out/tmp out/release
+df -h
 
 set +e
-timeout "${BUILD_TIMEOUT_MINUTES:-250}m" autoninja -C out/Default chrome_public_apk
+timeout --signal=INT --kill-after=60s "${BUILD_TIMEOUT_MINUTES:-245}m" autoninja -C out/Default chrome_public_apk
 build_rc=$?
 set -e
 
 if [ "${USE_CCACHE:-1}" = "1" ]; then
     ccache -s || true
 fi
+df -h
 
 if [ "$build_rc" -eq 124 ]; then
     echo "Build reached stage timeout (${BUILD_TIMEOUT_MINUTES:-250}m). Exiting with code 124 so ccache can be saved and the next stage can resume."

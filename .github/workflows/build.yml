@@ -17,7 +17,7 @@ on:
         description: 'Maximum auto-continuation stages'
         required: true
         type: string
-        default: '6'
+        default: '8'
       timeout_minutes:
         description: 'Compile time budget per stage (minutes)'
         required: true
@@ -46,7 +46,7 @@ jobs:
         if: ${{ inputs.runner == 'ubuntu-latest' }}
         run: |
           df -h
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/go /opt/hostedtoolcache/Ruby /opt/hostedtoolcache/PyPy /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/local/julia* /usr/share/miniconda || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/go /opt/hostedtoolcache/Ruby /opt/hostedtoolcache/PyPy /opt/hostedtoolcache/Python /opt/az /usr/local/aws-cli /usr/local/aws-sam-cli /usr/local/share/boost /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/local/julia* /usr/share/miniconda /usr/share/gradle* /usr/share/maven* /usr/lib/jvm /usr/local/share/edge_driver /usr/local/share/chromedriver* /usr/local/share/gecko_driver /opt/google/chrome /opt/microsoft/msedge /usr/lib/firefox /usr/share/mysql* /usr/lib/postgresql /home/runner/.rustup /home/runner/.cargo || true
           sudo docker image prune -af || true
           sudo apt-get clean || true
           MNT_AVAIL_GB=$(df -BG --output=avail /mnt 2>/dev/null | tail -n 1 | tr -dc '0-9' || echo 0)
@@ -59,10 +59,21 @@ jobs:
           df -h
           free -h
 
+      - name: Select ccache directory
+        id: ccache_cfg
+        run: |
+          MNT_AVAIL_GB=$(df -BG --output=avail /mnt 2>/dev/null | tail -n 1 | tr -dc '0-9' || echo 0)
+          if [ "${MNT_AVAIL_GB:-0}" -ge 10 ] && sudo mkdir -p /mnt/ccache && sudo chown -R "$(id -u):$(id -g)" /mnt/ccache; then
+            echo "dir=/mnt/ccache" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p "$HOME/.ccache"
+            echo "dir=$HOME/.ccache" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore ccache
         uses: actions/cache/restore@v4
         with:
-          path: ~/.ccache
+          path: ${{ steps.ccache_cfg.outputs.dir }}
           key: ccache-159-stage-${{ inputs.stage }}-${{ github.run_id }}
           restore-keys: |
             ccache-159-
@@ -79,6 +90,7 @@ jobs:
           LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
           STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
           USE_CCACHE: '1'
+          CCACHE_DIR: ${{ steps.ccache_cfg.outputs.dir }}
           BUILD_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
           set +e
@@ -95,7 +107,7 @@ jobs:
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
-          path: ~/.ccache
+          path: ${{ steps.ccache_cfg.outputs.dir }}
           key: ccache-159-stage-${{ inputs.stage }}-${{ github.run_id }}
 
       - name: Trigger next build stage
