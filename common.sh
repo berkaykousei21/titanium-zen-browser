@@ -41,6 +41,11 @@ fetch_chromium() {
     replace "$SCRIPT_DIR/vanadium/patches" "VANADIUM" "TITANIUM"
     replace "$SCRIPT_DIR/vanadium/patches" "Vanadium" "Titanium"
     replace "$SCRIPT_DIR/vanadium/patches" "vanadium" "titanium"
+    export GIT_COMMITTER_NAME="Titanium Zen Builder"
+    export GIT_COMMITTER_EMAIL="builder@titaniumzen.local"
+    export GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
+    git config --global user.name >/dev/null 2>&1 || git config --global user.name "Titanium Zen Builder"
+    git config --global user.email >/dev/null 2>&1 || git config --global user.email "builder@titaniumzen.local"
     git am --whitespace=nowarn --keep-non-patch $SCRIPT_DIR/vanadium/patches/*.patch
 }
 
