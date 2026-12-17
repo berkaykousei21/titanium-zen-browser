@@ -1,28 +1,70 @@
 #!/bin/bash
+set -uo pipefail
+
 source common.sh
 set_keys
-install_deps
-sudo dpkg --add-architecture i386; sudo apt-get update; sudo apt-get install -y libgcc-s1:i386
+install_deps || exit 1
+sudo dpkg --add-architecture i386
+sudo apt-get update
+sudo apt-get install -y libgcc-s1:i386 || exit 1
 
-fetch_chromium
-sync_chromium
-./build/install-build-deps.sh --no-prompt
+fetch_chromium || exit 1
+sync_chromium || exit 1
+./build/install-build-deps.sh --no-prompt --android --no-chromeos-fonts --no-arm --no-nacl --no-syms --no-backwards-compatible || exit 1
+sudo apt-get clean || true
+sudo rm -rf /var/lib/apt/lists/* || true
 
-source $SCRIPT_DIR/patch.sh
-cp $SCRIPT_DIR/args.gn out/Default/args.gn
-gn gen out/Default # gn args out/Default; echo 'treat_warnings_as_errors = false' >> out/Default/args.gn
+source "$SCRIPT_DIR/patch.sh" || exit 1
+cp "$SCRIPT_DIR/args.gn" out/Default/args.gn
+
+if [ "${USE_CCACHE:-1}" = "1" ]; then
+    export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
+    mkdir -p "$CCACHE_DIR"
+    export CCACHE_CONFIGPATH="$CCACHE_DIR/ccache.conf"
+    cat > "$CCACHE_CONFIGPATH" <<EOF
+max_size = 6.0G
+compression = true
+compression_level = 6
+hash_dir = false
+base_dir = $PWD
+compiler_check = string:chromium-$VERSION
+sloppiness = time_macros,include_file_mtime,include_file_ctime,pch_defines
+EOF
+    echo 'cc_wrapper = "ccache"' >> out/Default/args.gn
+    ccache -z || true
+fi
+
+gn gen out/Default || exit 1
 mkdir -p out/tmp out/release
+df -h
 
-autoninja -C out/Default chrome_public_apk
-mv $(find out/Default/apks -name 'Chrome*.apk') out/tmp/$VERSION-armeabi-v7a.apk
-sed -i 's/target_cpu = "arm"/target_cpu = "arm64"/' out/Default/args.gn
-autoninja -C out/Default chrome_public_apk chrome_public_bundle
-mv $(find out/Default/apks -name 'Chrome*.apk') out/tmp/$VERSION-arm64-v8a.apk
-mv $(find out/Default/apks -name 'Chrome*.aab') out/tmp/$VERSION-arm64-v8a.aab
+set +e
+timeout --signal=INT --kill-after=60s "${BUILD_TIMEOUT_MINUTES:-245}m" autoninja -C out/Default chrome_public_apk
+build_rc=$?
+set -e
 
-export PATH=$PWD/third_party/jdk/current/bin/:$PATH
-export ANDROID_HOME=$PWD/third_party/android_sdk/public
-sign_apk out/tmp/$VERSION-armeabi-v7a.apk out/release/$VERSION-armeabi-v7a.apk
-sign_apk out/tmp/$VERSION-arm64-v8a.apk out/release/$VERSION-arm64-v8a.apk
-sign_aab out/tmp/$VERSION-arm64-v8a.aab out/release/$VERSION-arm64-v8a.aab
-rm -rf $SCRIPT_DIR/keys
+if [ "${USE_CCACHE:-1}" = "1" ]; then
+    ccache -s || true
+fi
+df -h
+
+if [ "$build_rc" -eq 124 ]; then
+    echo "Build reached stage timeout (${BUILD_TIMEOUT_MINUTES:-250}m). Exiting with code 124 so ccache can be saved and the next stage can resume."
+    exit 124
+elif [ "$build_rc" -ne 0 ]; then
+    echo "Build failed with exit code $build_rc."
+    exit "$build_rc"
+fi
+
+APK_IN=$(find out/Default/apks -name 'Chrome*.apk' | head -n 1)
+if [ -z "$APK_IN" ]; then
+    echo "Could not find built APK under out/Default/apks."
+    exit 1
+fi
+mv "$APK_IN" "out/tmp/TitaniumZen-$VERSION-arm64-v8a.apk"
+
+export PATH="$PWD/third_party/jdk/current/bin/:$PATH"
+export ANDROID_HOME="$PWD/third_party/android_sdk/public"
+sign_apk "out/tmp/TitaniumZen-$VERSION-arm64-v8a.apk" "out/release/TitaniumZen-$VERSION-arm64-v8a.apk"
+rm -rf "$SCRIPT_DIR/keys"
+echo "Signed APK ready: out/release/TitaniumZen-$VERSION-arm64-v8a.apk"

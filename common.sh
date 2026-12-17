@@ -10,7 +10,7 @@ replace() {
 
 install_deps() {
     sudo apt-get update
-    sudo apt-get install -y sudo lsb-release file nano git curl python3 python3-pillow imagemagick librsvg2-bin $@
+    sudo apt-get install -y sudo lsb-release file nano git curl python3 python3-pillow imagemagick librsvg2-bin ccache $@
 }
 
 fetch_chromium() {
@@ -29,6 +29,14 @@ fetch_chromium() {
     rm -rf $SCRIPT_DIR/vanadium/patches/*javascript-optimizer-{site-setting,settings-UI}.patch
     rm -rf $SCRIPT_DIR/vanadium/patches/*component-updates.patch
     rm -rf $SCRIPT_DIR/vanadium/patches/*{pdf,PDF,for-content-public,toolbar-button,configs-from-config-app,config-app-parsing,new-tab-card,predictive-back}*.patch
+    # Re-enable native local-only NTP wallpaper & customization (remote Google collections remain blocked by 0307-0310)
+    rm -rf $SCRIPT_DIR/vanadium/patches/0292-Disable-new-tab-appearance-customization-feature-by-.patch
+    rm -rf $SCRIPT_DIR/vanadium/patches/0296-config-Disable-new-tab-appearance-customization-feat.patch
+    # Tab S9 FE+ (Exynos 1380) RAM & CPU optimizations while keeping full cross-site Site Isolation (0133)
+    rm -rf $SCRIPT_DIR/vanadium/patches/0134-Enable-strict-origin-isolation-by-default.patch
+    rm -rf $SCRIPT_DIR/vanadium/patches/0251-Enable-origin-keyed-process-isolation-by-default.patch
+    rm -rf $SCRIPT_DIR/vanadium/patches/0129-enable-memory-tagging-in-all-processes.patch
+    rm -rf $SCRIPT_DIR/vanadium/patches/0009-enable-stack-clash-protection-for-arm64-targets.patch
     # rm -rf $SCRIPT_DIR/vanadium/patches/*crashpad*.patch
     replace "$SCRIPT_DIR/vanadium/patches" "VANADIUM" "TITANIUM"
     replace "$SCRIPT_DIR/vanadium/patches" "Vanadium" "Titanium"
@@ -43,19 +51,41 @@ sync_chromium() {
 
 set_keys() {
     mkdir -p $SCRIPT_DIR/keys
-    echo $LOCAL_TEST_JKS | base64 -d > $SCRIPT_DIR/keys/local.properties
-    echo $STORE_TEST_JKS | base64 -d > $SCRIPT_DIR/keys/test.jks
+    if [ -n "${LOCAL_TEST_JKS:-}" ] && [ -n "${STORE_TEST_JKS:-}" ]; then
+        echo "$LOCAL_TEST_JKS" | base64 -d > $SCRIPT_DIR/keys/local.properties
+        echo "$STORE_TEST_JKS" | base64 -d > $SCRIPT_DIR/keys/test.jks
+    fi
     unset LOCAL_TEST_JKS
     unset STORE_TEST_JKS
 }
 
+ensure_signing_keys() {
+    mkdir -p $SCRIPT_DIR/keys
+    if [ ! -f "$SCRIPT_DIR/keys/local.properties" ] || [ ! -f "$SCRIPT_DIR/keys/test.jks" ]; then
+        echo "No signing secrets provided; generating ephemeral RSA release keystore for this build."
+        cat > $SCRIPT_DIR/keys/local.properties <<'EOF'
+keyAlias=titaniumzen
+keyPassword=titaniumzen_release
+storePassword=titaniumzen_release
+EOF
+        keytool -genkeypair -v \
+            -keystore $SCRIPT_DIR/keys/test.jks \
+            -alias titaniumzen \
+            -keyalg RSA -keysize 4096 -validity 10000 \
+            -storepass titaniumzen_release -keypass titaniumzen_release \
+            -dname "CN=Titanium Zen, OU=Android, O=TitaniumZen, L=Local, ST=Local, C=TR"
+    fi
+}
+
 sign_apk() {
+    ensure_signing_keys
     export apksigner=$(find $ANDROID_HOME/build-tools -name apksigner | sort | tail -n 1)
     source $SCRIPT_DIR/keys/local.properties
     $apksigner sign -verbose -ks $SCRIPT_DIR/keys/test.jks --ks-pass pass:$storePassword --key-pass pass:$keyPassword --ks-key-alias $keyAlias --out $2 $1 || exit 1
 }
 
 sign_aab() {
+    ensure_signing_keys
     source $SCRIPT_DIR/keys/local.properties
     jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 -keystore $SCRIPT_DIR/keys/test.jks -storepass $storePassword -keypass $keyPassword -signedjar $2 $1 $keyAlias || exit 1
 }

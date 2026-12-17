@@ -7,73 +7,171 @@ on:
         description: 'Runner'
         required: true
         type: string
-        default: 'self-hosted' # ubuntu-latest
-  schedule:
-    - cron: '0 0 */16 * *'
+        default: 'ubuntu-latest'
+      stage:
+        description: 'Build stage (for multi-stage ccache builds)'
+        required: true
+        type: string
+        default: '1'
+      max_stages:
+        description: 'Maximum auto-continuation stages'
+        required: true
+        type: string
+        default: '8'
+      timeout_minutes:
+        description: 'Compile time budget per stage (minutes)'
+        required: true
+        type: string
+        default: '245'
 
 permissions:
   contents: write
+  actions: write
   id-token: write
   attestations: write
 
+concurrency:
+  group: titanium-zen-build
+  cancel-in-progress: false
+
 jobs:
   build:
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'self-hosted' }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: true
-      
-      - name: Update 
+
+      - name: Free disk space and configure swap
+        if: ${{ inputs.runner == 'ubuntu-latest' }}
         run: |
-          cd vanadium
-          git fetch --tags
-          git checkout $(git tag | sort -V | tail -n1)
-          cd ..
-          git add vanadium
-          git config --global user.name 'github-actions[bot]'
-          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          if ! git diff --staged --quiet; then
-            git commit -am "update"
-            git push
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/go /opt/hostedtoolcache/Ruby /opt/hostedtoolcache/PyPy /opt/hostedtoolcache/Python /opt/az /usr/local/aws-cli /usr/local/aws-sam-cli /usr/local/share/boost /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/local/julia* /usr/share/miniconda /usr/share/gradle* /usr/share/maven* /usr/lib/jvm /usr/local/share/edge_driver /usr/local/share/chromedriver* /usr/local/share/gecko_driver /opt/google/chrome /opt/microsoft/msedge /usr/lib/firefox /usr/share/mysql* /usr/lib/postgresql /home/runner/.rustup /home/runner/.cargo || true
+          sudo docker image prune -af || true
+          sudo apt-get clean || true
+          MNT_AVAIL_GB=$(df -BG --output=avail /mnt 2>/dev/null | tail -n 1 | tr -dc '0-9' || echo 0)
+          ROOT_AVAIL_GB=$(df -BG --output=avail / | tail -n 1 | tr -dc '0-9' || echo 0)
+          if [ "${MNT_AVAIL_GB:-0}" -ge 6 ] && [ ! -f /mnt/swapfile ]; then
+            sudo fallocate -l 4G /mnt/swapfile && sudo chmod 600 /mnt/swapfile && sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile || true
+          elif [ "${ROOT_AVAIL_GB:-0}" -ge 55 ] && [ ! -f /swapfile ]; then
+            sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile || true
+          fi
+          df -h
+          free -h
+
+      - name: Select ccache directory
+        id: ccache_cfg
+        run: |
+          MNT_AVAIL_GB=$(df -BG --output=avail /mnt 2>/dev/null | tail -n 1 | tr -dc '0-9' || echo 0)
+          if [ "${MNT_AVAIL_GB:-0}" -ge 10 ] && sudo mkdir -p /mnt/ccache && sudo chown -R "$(id -u):$(id -g)" /mnt/ccache; then
+            echo "dir=/mnt/ccache" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p "$HOME/.ccache"
+            echo "dir=$HOME/.ccache" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.ccache_cfg.outputs.dir }}
+          key: ccache-159-stage-${{ inputs.stage }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-159-
+
       - name: Set ENV
-        run: | 
+        run: |
           chmod +x *.sh
-          echo "unix_time=$(date +%s)" >> $GITHUB_ENV
-    
-      - name: Build
+          echo "unix_time=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Build Titanium Zen
+        id: build
         env:
-            DEBIAN_FRONTEND: noninteractive
-            LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
-            STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
+          DEBIAN_FRONTEND: noninteractive
+          LOCAL_TEST_JKS: ${{ secrets.LOCAL_TEST_JKS }}
+          STORE_TEST_JKS: ${{ secrets.STORE_TEST_JKS }}
+          USE_CCACHE: '1'
+          CCACHE_DIR: ${{ steps.ccache_cfg.outputs.dir }}
+          BUILD_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
+          set +e
           ./build.sh
+          rc=$?
+          set -e
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
+            exit "$rc"
+          fi
 
-      - name: Set
+      - name: Save ccache
+        if: ${{ always() && (steps.build.outputs.exit_code == '0' || steps.build.outputs.exit_code == '124') }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ steps.ccache_cfg.outputs.dir }}
+          key: ccache-159-stage-${{ inputs.stage }}-${{ github.run_id }}
+
+      - name: Trigger next build stage
+        if: ${{ steps.build.outputs.exit_code == '124' && fromJSON(inputs.stage) < fromJSON(inputs.max_stages) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          export VERSION=$(find chromium/src/out/release -name '*arm64-v8a.apk' | sed 's/.*\///;s/\-arm64-v8a.apk$//')
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-          mv $(find chromium/src/out/release -name '*arm64-v8a.aab') $VERSION-${{ env.unix_time }}-arm64-v8a.aab
-          mv $(find chromium/src/out/release -name '*arm64-v8a.apk') $VERSION-${{ env.unix_time }}-arm64-v8a.apk
-          mv $(find chromium/src/out/release -name '*armeabi-v7a.apk') $VERSION-${{ env.unix_time }}-armeabi-v7a.apk
+          NEXT_STAGE=$(( ${{ inputs.stage }} + 1 ))
+          echo "Dispatching stage ${NEXT_STAGE}/${{ inputs.max_stages }}..."
+          gh workflow run build.yml \
+            --ref "${{ github.ref_name }}" \
+            -f runner="${{ inputs.runner }}" \
+            -f stage="${NEXT_STAGE}" \
+            -f max_stages="${{ inputs.max_stages }}" \
+            -f timeout_minutes="${{ inputs.timeout_minutes }}"
 
-      - name: Publish
+      - name: Fail if max stages reached
+        if: ${{ steps.build.outputs.exit_code == '124' && fromJSON(inputs.stage) >= fromJSON(inputs.max_stages) }}
+        run: |
+          echo "Reached max_stages=${{ inputs.max_stages }} before linking completed. Trigger build workflow again to resume from ccache."
+          exit 1
+
+      - name: Collect APK
+        if: ${{ steps.build.outputs.exit_code == '0' }}
+        run: |
+          APK_PATH=$(find chromium/src/out/release -name 'TitaniumZen-*-arm64-v8a.apk' | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Signed APK missing!"
+            exit 1
+          fi
+          VERSION=$(basename "$APK_PATH" | sed 's/^TitaniumZen-//;s/-arm64-v8a\.apk$//')
+          OUT_APK="TitaniumZen-${VERSION}-${{ env.unix_time }}-arm64-v8a.apk"
+          mv "$APK_PATH" "$OUT_APK"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "OUT_APK=$OUT_APK" >> "$GITHUB_ENV"
+
+      - name: Upload APK Artifact
+        if: ${{ steps.build.outputs.exit_code == '0' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: TitaniumZen-${{ env.VERSION }}-arm64-v8a
+          path: ${{ env.OUT_APK }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ steps.build.outputs.exit_code == '0' }}
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          name: v${{ env.VERSION }}
-          tag_name: v${{ env.VERSION }}
-          files: |
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.aab
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.apk
-            ${{ env.VERSION }}-${{ env.unix_time }}-armeabi-v7a.apk
+          name: Titanium Zen v${{ env.VERSION }}
+          tag_name: v${{ env.VERSION }}-zen-${{ github.run_number }}
+          files: ${{ env.OUT_APK }}
+          body: |
+            Titanium Zen Browser for Android (`arm64-v8a`), built on Chromium `${{ env.VERSION }}`.
 
-      - name: Attest
+            Includes:
+            - Zen-style Vertical Tabs + Compact Mode (`Settings -> Appearance -> Tab position`)
+            - Edge-hover reveal for sidebar and top toolbar (mouse, trackpad, S Pen)
+            - Native local-only New Tab Page wallpaper upload & custom colors
+            - Samsung Galaxy Tab S9 FE+ (Exynos 1380) RAM/CPU optimizations
+
+      - name: Attest Build Provenance
+        if: ${{ steps.build.outputs.exit_code == '0' }}
         uses: actions/attest-build-provenance@v4
+        continue-on-error: true
         with:
-          subject-path: |
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.aab
-            ${{ env.VERSION }}-${{ env.unix_time }}-arm64-v8a.apk
-            ${{ env.VERSION }}-${{ env.unix_time }}-armeabi-v7a.apk
+          subject-path: ${{ env.OUT_APK }}

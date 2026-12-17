@@ -1,0 +1,26 @@
+name: verify-patches
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run patch and syntax verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZEN_VERIFY_CACHE: ${{ runner.temp }}/zen_verify_cache
+        run: |
+          python3 zen/verify_patches.py
