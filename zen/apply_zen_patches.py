@@ -104,6 +104,48 @@ def patch_feature_flags() -> None:
     )
 
 
+def patch_ntp_wallpaper_and_perf() -> None:
+    # Re-enable native local-only NTP wallpaper & custom solid colors (remote collections stay blocked by 0307-0310)
+    replace_exact(
+        "chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java",
+        """    public static final CachedFlag sNewTabPageCustomizationV2 =
+            newCachedFlag(NEW_TAB_PAGE_CUSTOMIZATION_V2, false);""",
+        """    public static final CachedFlag sNewTabPageCustomizationV2 =
+            newCachedFlag(NEW_TAB_PAGE_CUSTOMIZATION_V2, true);""",
+        "re-enable sNewTabPageCustomizationV2 Java default for local NTP wallpaper",
+    )
+    replace_exact(
+        "components/segmentation_platform/public/features.cc",
+        "BASE_FEATURE(kNewTabPageCustomizationV2, base::FEATURE_DISABLED_BY_DEFAULT);",
+        "BASE_FEATURE(kNewTabPageCustomizationV2, base::FEATURE_ENABLED_BY_DEFAULT);",
+        "re-enable kNewTabPageCustomizationV2 C++ default for local NTP wallpaper",
+    )
+
+    # Tab S9 FE+ (Exynos 1380) RAM & CPU optimizations while keeping full cross-site Site Isolation (0133)
+    replace_exact(
+        "content/public/common/content_features.cc",
+        "BASE_FEATURE(kStrictOriginIsolation, base::FEATURE_ENABLED_BY_DEFAULT);",
+        "BASE_FEATURE(kStrictOriginIsolation, base::FEATURE_DISABLED_BY_DEFAULT);",
+        "disable kStrictOriginIsolation default for Tab S9 FE+ RAM",
+    )
+    replace_exact(
+        "content/public/common/content_features.cc",
+        "BASE_FEATURE(kOriginKeyedProcessesByDefault, base::FEATURE_ENABLED_BY_DEFAULT);",
+        "BASE_FEATURE(kOriginKeyedProcessesByDefault, base::FEATURE_DISABLED_BY_DEFAULT);",
+        "disable kOriginKeyedProcessesByDefault for Tab S9 FE+ RAM",
+    )
+    replace_exact(
+        "titanium/chromium_src/build/config/BUILD.gn",
+        """  if (target_cpu == "arm64") {
+    cflags += [ "-fstack-clash-protection" ]
+  }
+
+""",
+        "",
+        "remove arm64 stack-clash-protection flag for Exynos 1380 perf",
+    )
+
+
 def patch_preference_keys() -> None:
     path = (
         "chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/"
@@ -1088,6 +1130,7 @@ def patch_settings_and_menu() -> None:
 def main() -> int:
     patch_branding()
     patch_feature_flags()
+    patch_ntp_wallpaper_and_perf()
     patch_preference_keys()
     patch_vertical_tab_utils()
     patch_side_ui()

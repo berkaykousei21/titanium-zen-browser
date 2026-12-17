@@ -40,6 +40,8 @@ TARGET_FILES = [
     "chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/MoreToolsItemBuilder.java",
     "chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java",
     "chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java",
+    "components/segmentation_platform/public/features.cc",
+    "content/public/common/content_features.cc",
 ]
 
 # Same exclusions as common.sh
@@ -59,12 +61,6 @@ REMOVED_PATCH_PATTERNS = [
     "*config-app-parsing*.patch",
     "*new-tab-card*.patch",
     "*predictive-back*.patch",
-    "0292-Disable-new-tab-appearance-customization-feature-by-.patch",
-    "0296-config-Disable-new-tab-appearance-customization-feat.patch",
-    "0134-Enable-strict-origin-isolation-by-default.patch",
-    "0251-Enable-origin-keyed-process-isolation-by-default.patch",
-    "0129-enable-memory-tagging-in-all-processes.patch",
-    "0009-enable-stack-clash-protection-for-arm64-targets.patch",
 ]
 
 
@@ -257,6 +253,7 @@ def main() -> int:
         allowed_paths = set(TARGET_FILES) | {
             "chrome/android/java/res_titanium_base/values/channel_constants.xml",
             "chrome/android/java/res_vanadium_base/values/channel_constants.xml",
+            "titanium/chromium_src/build/config/BUILD.gn",
         }
 
         print(f"[verify] Staging {len(TARGET_FILES)} Chromium {CHROMIUM_TAG} files...")

@@ -29,14 +29,6 @@ fetch_chromium() {
     rm -rf $SCRIPT_DIR/vanadium/patches/*javascript-optimizer-{site-setting,settings-UI}.patch
     rm -rf $SCRIPT_DIR/vanadium/patches/*component-updates.patch
     rm -rf $SCRIPT_DIR/vanadium/patches/*{pdf,PDF,for-content-public,toolbar-button,configs-from-config-app,config-app-parsing,new-tab-card,predictive-back}*.patch
-    # Re-enable native local-only NTP wallpaper & customization (remote Google collections remain blocked by 0307-0310)
-    rm -rf $SCRIPT_DIR/vanadium/patches/0292-Disable-new-tab-appearance-customization-feature-by-.patch
-    rm -rf $SCRIPT_DIR/vanadium/patches/0296-config-Disable-new-tab-appearance-customization-feat.patch
-    # Tab S9 FE+ (Exynos 1380) RAM & CPU optimizations while keeping full cross-site Site Isolation (0133)
-    rm -rf $SCRIPT_DIR/vanadium/patches/0134-Enable-strict-origin-isolation-by-default.patch
-    rm -rf $SCRIPT_DIR/vanadium/patches/0251-Enable-origin-keyed-process-isolation-by-default.patch
-    rm -rf $SCRIPT_DIR/vanadium/patches/0129-enable-memory-tagging-in-all-processes.patch
-    rm -rf $SCRIPT_DIR/vanadium/patches/0009-enable-stack-clash-protection-for-arm64-targets.patch
     # rm -rf $SCRIPT_DIR/vanadium/patches/*crashpad*.patch
     replace "$SCRIPT_DIR/vanadium/patches" "VANADIUM" "TITANIUM"
     replace "$SCRIPT_DIR/vanadium/patches" "Vanadium" "Titanium"
