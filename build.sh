@@ -38,21 +38,24 @@ gn gen out/Default || exit 1
 mkdir -p out/tmp out/release
 df -h
 
+STAGE_MINUTES="${BUILD_TIMEOUT_MINUTES:-290}"
+STAGE_START_TS=$(date +%s)
 set +e
-timeout --signal=INT --kill-after=60s "${BUILD_TIMEOUT_MINUTES:-245}m" autoninja -C out/Default chrome_public_apk
+timeout --signal=TERM --kill-after=90s "${STAGE_MINUTES}m" autoninja -C out/Default chrome_public_apk
 build_rc=$?
 set -e
+STAGE_ELAPSED=$(( $(date +%s) - STAGE_START_TS ))
 
 if [ "${USE_CCACHE:-1}" = "1" ]; then
     ccache -s || true
 fi
 df -h
 
-if [ "$build_rc" -eq 124 ]; then
-    echo "Build reached stage timeout (${BUILD_TIMEOUT_MINUTES:-250}m). Exiting with code 124 so ccache can be saved and the next stage can resume."
+if [ "$build_rc" -eq 124 ] || { [ "$STAGE_ELAPSED" -ge $(( STAGE_MINUTES * 60 - 30 )) ] && [ "$build_rc" -ne 0 ]; }; then
+    echo "Build reached stage timeout (${STAGE_MINUTES}m, elapsed=${STAGE_ELAPSED}s, raw_rc=${build_rc}). Exiting with code 124 so ccache is saved and the next stage resumes."
     exit 124
 elif [ "$build_rc" -ne 0 ]; then
-    echo "Build failed with exit code $build_rc."
+    echo "Build failed with exit code $build_rc (elapsed=${STAGE_ELAPSED}s)."
     exit "$build_rc"
 fi
 

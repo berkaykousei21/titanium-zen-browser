@@ -22,7 +22,7 @@ on:
         description: 'Compile time budget per stage (minutes)'
         required: true
         type: string
-        default: '245'
+        default: '290'
 
 permissions:
   contents: write
@@ -103,7 +103,7 @@ jobs:
           fi
 
       - name: Save ccache
-        if: ${{ always() && (steps.build.outputs.exit_code == '0' || steps.build.outputs.exit_code == '124') }}
+        if: ${{ always() && steps.ccache_cfg.outputs.dir != '' }}
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
@@ -118,6 +118,7 @@ jobs:
           NEXT_STAGE=$(( ${{ inputs.stage }} + 1 ))
           echo "Dispatching stage ${NEXT_STAGE}/${{ inputs.max_stages }}..."
           gh workflow run build.yml \
+            --repo "${{ github.repository }}" \
             --ref "${{ github.ref_name }}" \
             -f runner="${{ inputs.runner }}" \
             -f stage="${NEXT_STAGE}" \
