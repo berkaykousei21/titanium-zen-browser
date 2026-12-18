@@ -1,5 +1,23 @@
 export SCRIPT_DIR=$(realpath $(dirname $0))
-export VERSION=$(git -C vanadium describe --tags | grep -m1 -o '^[0-9]\+\(\.[0-9]\+\)\{3\}')
+VERSION=$(git -C "$SCRIPT_DIR/vanadium" describe --tags 2>/dev/null | grep -m1 -o '^[0-9]\+\(\.[0-9]\+\)\{3\}' || true)
+if [ -z "$VERSION" ]; then
+    VANADIUM_HEAD=$(git -C "$SCRIPT_DIR/vanadium" rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$VANADIUM_HEAD" ]; then
+        VERSION=$(git -C "$SCRIPT_DIR/vanadium" ls-remote --tags origin 2>/dev/null \
+            | awk -v sha="$VANADIUM_HEAD" '$1 == sha { sub("refs/tags/", "", $2); sub("\\^\\{\\}$", "", $2); print $2 }' \
+            | grep -m1 -o '^[0-9]\+\(\.[0-9]\+\)\{3\}' || true)
+    fi
+fi
+if [ -z "$VERSION" ]; then
+    git -C "$SCRIPT_DIR/vanadium" fetch --tags --no-recurse-submodules --depth=1 origin >/dev/null 2>&1 || true
+    VERSION=$(git -C "$SCRIPT_DIR/vanadium" describe --tags 2>/dev/null | grep -m1 -o '^[0-9]\+\(\.[0-9]\+\)\{3\}' || true)
+fi
+if [ -z "$VERSION" ]; then
+    echo "ERROR: Could not resolve Chromium VERSION tag from vanadium submodule!" >&2
+    exit 1
+fi
+export VERSION
+echo "[common] Resolved Chromium VERSION=$VERSION"
 export CHROMIUM_SOURCE=https://chromium.googlesource.com/chromium/src.git # https://github.com/chromium/chromium.git
 export DEBIAN_FRONTEND=noninteractive
 
@@ -14,13 +32,13 @@ install_deps() {
 }
 
 fetch_chromium() {
-    git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
+    git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git || return 1
     export PATH="$PWD/depot_tools:$PATH"
     mkdir -p chromium/src/out/Default; cd chromium/src
     git init
-    git remote add origin $CHROMIUM_SOURCE
-    git fetch --depth 1 $CHROMIUM_SOURCE +refs/tags/$VERSION:chromium_$VERSION
-    git checkout $VERSION
+    git remote add origin "$CHROMIUM_SOURCE"
+    git fetch --depth 1 "$CHROMIUM_SOURCE" "+refs/tags/$VERSION:chromium_$VERSION" || return 1
+    git checkout "$VERSION" || return 1
     cp $SCRIPT_DIR/.gclient ../.gclient
 
     # https://grapheneos.org/build#browser-and-webview
