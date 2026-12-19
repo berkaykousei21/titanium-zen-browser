@@ -76,51 +76,11 @@ public class ZenCompactModeController
     private boolean mLastToolbarShownForSideUi;
     private boolean mIsDestroyed;
 
-    private final Runnable mShowSidebarRunnable =
-            () -> {
-                if (mIsDestroyed || !mWindowAndroid.isTopResumedActivity()) return;
-                if (!VerticalTabUtils.shouldAutoHideSidebar(mActivity)) return;
-                mVerticalTabsCoordinator.onCompactEdgeHoverEntered();
-            };
-
-    private final Runnable mShowToolbarRunnable =
-            () -> {
-                if (mIsDestroyed || !mWindowAndroid.isTopResumedActivity()) return;
-                if (!mIsAutoHideToolbarEligible) return;
-                if (mTopHoverToken == TokenHolder.INVALID_TOKEN) {
-                    mTopHoverToken = mBrowserVisibilityDelegate.showControlsPersistent();
-                    updateEdgeTriggerVisibility();
-                }
-                scheduleHideToolbar(TOOLBAR_HOVER_FALLBACK_HIDE_DELAY_MS);
-            };
-
-    private final Runnable mHideToolbarRunnable =
-            () -> {
-                if (mIsDestroyed) return;
-                releaseTopHoverToken();
-            };
-
-    private final Runnable mSyncSideUiTopMarginRunnable =
-            () -> {
-                if (mIsDestroyed) return;
-                if (mSideUiCoordinator.isSideUiShowing(SideUiId.VERTICAL_TABS)) {
-                    mSideUiCoordinator.updateUi(
-                            new UiUpdateRequest(
-                                    SideUiId.VERTICAL_TABS, /* suppressAnimations= */ true));
-                }
-            };
-
-    private final OnSharedPreferenceChangeListener mPrefsListener =
-            (prefs, key) -> {
-                if (mIsDestroyed) return;
-                if (ChromePreferenceKeys.VERTICAL_TABS_ENABLED.equals(key)
-                        || ChromePreferenceKeys.VERTICAL_TABS_COMPACT_MODE.equals(key)
-                        || ChromePreferenceKeys.VERTICAL_TABS_COMPACT_HIDE_MODE.equals(key)) {
-                    mVerticalTabsCoordinator.onCompactModeChanged();
-                    updateToolbarAutoHideState(mActivityTabProvider.get());
-                    updateEdgeTriggerVisibility();
-                }
-            };
+    private final Runnable mShowSidebarRunnable;
+    private final Runnable mShowToolbarRunnable;
+    private final Runnable mHideToolbarRunnable;
+    private final Runnable mSyncSideUiTopMarginRunnable;
+    private final OnSharedPreferenceChangeListener mPrefsListener;
 
     public ZenCompactModeController(
             Activity activity,
@@ -144,6 +104,52 @@ public class ZenCompactModeController
         @Px int edgeSizePx = ViewUtils.dpToPx(activity, EDGE_TRIGGER_SIZE_DP);
         mLeftEdgeTrigger = createEdgeTriggerView(activity);
         mTopEdgeTrigger = createEdgeTriggerView(activity);
+
+        mShowSidebarRunnable =
+                () -> {
+                    if (mIsDestroyed || !mWindowAndroid.isTopResumedActivity()) return;
+                    if (!VerticalTabUtils.shouldAutoHideSidebar(mActivity)) return;
+                    mVerticalTabsCoordinator.onCompactEdgeHoverEntered();
+                };
+
+        mShowToolbarRunnable =
+                () -> {
+                    if (mIsDestroyed || !mWindowAndroid.isTopResumedActivity()) return;
+                    if (!mIsAutoHideToolbarEligible) return;
+                    if (mTopHoverToken == TokenHolder.INVALID_TOKEN) {
+                        mTopHoverToken = mBrowserVisibilityDelegate.showControlsPersistent();
+                        updateEdgeTriggerVisibility();
+                    }
+                    scheduleHideToolbar(TOOLBAR_HOVER_FALLBACK_HIDE_DELAY_MS);
+                };
+
+        mHideToolbarRunnable =
+                () -> {
+                    if (mIsDestroyed) return;
+                    releaseTopHoverToken();
+                };
+
+        mSyncSideUiTopMarginRunnable =
+                () -> {
+                    if (mIsDestroyed) return;
+                    if (mSideUiCoordinator.isSideUiShowing(SideUiId.VERTICAL_TABS)) {
+                        mSideUiCoordinator.updateUi(
+                                new UiUpdateRequest(
+                                        SideUiId.VERTICAL_TABS, /* suppressAnimations= */ true));
+                    }
+                };
+
+        mPrefsListener =
+                (prefs, key) -> {
+                    if (mIsDestroyed) return;
+                    if (ChromePreferenceKeys.VERTICAL_TABS_ENABLED.equals(key)
+                            || ChromePreferenceKeys.VERTICAL_TABS_COMPACT_MODE.equals(key)
+                            || ChromePreferenceKeys.VERTICAL_TABS_COMPACT_HIDE_MODE.equals(key)) {
+                        mVerticalTabsCoordinator.onCompactModeChanged();
+                        updateToolbarAutoHideState(mActivityTabProvider.get());
+                        updateEdgeTriggerVisibility();
+                    }
+                };
 
         if (mEdgeTriggerParent instanceof ConstraintLayout) {
             ConstraintLayout.LayoutParams leftLp =
